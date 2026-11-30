@@ -24,15 +24,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
-      - uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9  # v7
-        with:
-          version: '0.13.7'
-          enable-cache: 'false'
       - name: Create offline recursive fixture and configuration
         shell: bash
         run: |
-          uv run --project tools/verify-submodules --locked --no-dev --python 3.12 \
-            python tools/verify-submodules/tests/fixture.py "$RUNNER_TEMP/fixture"
+          python3 tools/verify-submodules/tests/fixture.py "$RUNNER_TEMP/fixture"
           cat > "$RUNNER_TEMP/fixture/root/expected.yaml" <<'YAML'
           submodules:
             vendor/outer/nested/middle/leaf with spaces:
@@ -61,7 +56,9 @@ jobs:
           target-branch: main
           config: expected.yaml
       - name: Assert mismatch was rejected
-        if: always()
         env:
           OUTCOME: ${{ steps.mismatch.outcome }}
-        run: test "$OUTCOME" = failure
+        run: |
+          test "$OUTCOME" = failure
+          grep -Fq '| vendor/outer |' "$GITHUB_STEP_SUMMARY"
+          grep -Fq '| OUT_OF_SYNC |' "$GITHUB_STEP_SUMMARY"

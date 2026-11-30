@@ -15,6 +15,7 @@ from verify_submodules import (
     VerificationError,
     load_config,
     main,
+    resolve_expected,
     verify,
     write_summary,
 )
@@ -113,9 +114,45 @@ def test_canonical_remote_override_and_inaccessible_remote(repo: Path) -> None:
     assert results[-1].status == "OK"
 
 
+def test_verified_parent_descendants_are_checked_after_remote_error(repo: Path) -> None:
+    git(
+        repo / "vendor/outer",
+        "remote",
+        "set-url",
+        "origin",
+        str(repo.parent / "absent"),
+    )
+    results = verify(repo, "main", {LEAF: Rule(tag="annotated")})
+    by_path = {result.path: result for result in results}
+    assert by_path["vendor/outer"].status == "ERROR"
+    assert by_path["vendor/outer/nested/middle"].status == "OK"
+    assert by_path[LEAF].status == "OK"
+
+
+def test_missing_ref_error_redacts_remote_url(repo: Path) -> None:
+    remote = "https://user:secret@example.invalid/repository.git"
+    with patch(
+        "verify_submodules.git",
+        side_effect=["", f"{'a' * 40}\trefs/heads/other\n"],
+    ):
+        with pytest.raises(VerificationError, match="from configured remote") as error:
+            resolve_expected(repo, remote, Rule(), "main")
+    assert remote not in str(error.value)
+
+
 def test_committed_metadata_ignores_worktree_branch_edits(repo: Path) -> None:
     git(repo, "config", "-f", ".gitmodules", "submodule.named.outer.branch", "absent")
     assert verify(repo, "main", {})[0].status == "OK"
+
+
+def test_valueless_gitmodules_entry_is_reported(repo: Path) -> None:
+    gitmodules = repo / ".gitmodules"
+    content = gitmodules.read_text(encoding="utf-8")
+    assert "branch = main" in content
+    gitmodules.write_text(content.replace("branch = main", "branch", 1), encoding="utf-8")
+    commit(repo)
+    with pytest.raises(VerificationError, match="Malformed .gitmodules entry"):
+        verify(repo, "main", {})
 
 
 def test_missing_committed_metadata_fails(repo: Path) -> None:
@@ -145,6 +182,7 @@ def test_declared_but_uncommitted_submodule_is_not_silently_skipped(
         "submodules: []",
         "submodules: {../escape: {}}",
         "submodules: {/absolute: {}}",
+        "submodules: {'.': {}}",
         "submodules: {a//b: {}}",
         "submodules: {a: {unknown: x}}",
         "submodules: {a: {commit: abc}}",

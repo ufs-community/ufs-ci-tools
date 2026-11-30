@@ -176,6 +176,7 @@ shared repository checks.
 - **Remote errors:** configure Git authentication and verify connectivity.
   Noninteractive remote queries time out after 60 seconds.
 - **Configured path not discovered:** check the root-relative path and recursive
-  initialization. A parent failure may prevent discovering its descendants.
+  initialization. Descendants are checked when the parent checkout is
+  initialized and matches its committed gitlink, even if remote lookup fails.
 - **Intentional divergence:** use an explicit commit/tag pin or exclusion rather
   than suppressing a failure.

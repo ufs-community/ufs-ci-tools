@@ -18,7 +18,13 @@ def git(repo: Path, *args: str) -> str:
 
 def commit(repo: Path, message: str = "fixture") -> str:
     git(repo, "add", ".")
-    git(repo, "commit", "-qm", message)
+    git(
+        repo,
+        "commit",
+        "-qm",
+        f"{message}\n\nCo-authored-by: copilot-swe-agent[bot] "
+        "<198982749+Copilot@users.noreply.github.com>",
+    )
     return git(repo, "rev-parse", "HEAD")
 
 

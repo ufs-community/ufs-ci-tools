@@ -130,6 +130,7 @@ def validate_path(value: str) -> None:
     path = PurePosixPath(value)
     if (
         not value
+        or not path.parts
         or path.is_absolute()
         or ".." in path.parts
         or str(path) != value
@@ -200,7 +201,9 @@ def committed_modules(repo: Path) -> list[tuple[str, str, str | None]]:
     )
     properties: dict[str, dict[str, str]] = {}
     for entry in filter(None, config.split("\0")):
-        key, value = entry.split("\n", 1)
+        key, separator, value = entry.partition("\n")
+        if not separator:
+            raise VerificationError(f"Malformed .gitmodules entry: {key!r}")
         section, prop = key.rsplit(".", 1)
         properties.setdefault(section, {})[prop] = value
     by_path: dict[str, str | None] = {}
@@ -232,7 +235,7 @@ def resolve_expected(
     refs = dict(line.split("\t", 1)[::-1] for line in output.splitlines())
     expected = refs.get(f"{ref}^{{}}") or refs.get(ref)
     if expected is None:
-        raise VerificationError(f"Could not resolve {ref} on {remote}")
+        raise VerificationError(f"Could not resolve {ref} from configured remote")
     return expected, f"tag {rule.tag}" if rule.tag else f"branch {branch}"
 
 
@@ -258,6 +261,7 @@ def verify(repo: Path, target_branch: str, rules: dict[str, Rule]) -> list[Resul
                 result.detail = "Explicitly excluded, including descendants"
                 continue
             child = parent / path
+            checkout_verified = False
             try:
                 if not child.resolve().is_relative_to(root):
                     raise VerificationError("Submodule path escapes the repository")
@@ -271,6 +275,7 @@ def verify(repo: Path, target_branch: str, rules: dict[str, Rule]) -> list[Resul
                     raise VerificationError(
                         "Checked-out HEAD differs from committed gitlink"
                     )
+                checkout_verified = True
                 branch = rule.branch or configured_branch or target_branch
                 if branch == ".":
                     branch = target_branch
@@ -291,8 +296,8 @@ def verify(repo: Path, target_branch: str, rules: dict[str, Rule]) -> list[Resul
                 )
             except VerificationError as exc:
                 result.detail = str(exc)
-            # Only inspect descendants of the committed parent checkout.
-            if result.expected_sha is not None:
+            # Remote lookup failure does not invalidate a verified local checkout.
+            if checkout_verified:
                 try:
                     visit(child, full_path)
                 except VerificationError as exc:
