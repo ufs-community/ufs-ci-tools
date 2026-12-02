@@ -335,6 +335,67 @@ def test_git_timeout_becomes_visible_error(repo: Path) -> None:
             verify(repo, "main", {})
 
 
+def test_remote_timeout_does_not_expose_credentials(
+    repo: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    remote = "https://user:secret@example.invalid/repository.git"
+    config = tmp_path / "config.yaml"
+    config.write_text(f"submodules:\n  '{LEAF}':\n    remote: {remote}\n")
+    summary = tmp_path / "summary.md"
+    real_run = subprocess.run
+
+    def run(
+        args: list[str],
+        *,
+        cwd: Path,
+        env: dict[str, str],
+        capture_output: bool,
+        text: bool,
+        timeout: int,
+        check: bool,
+    ) -> subprocess.CompletedProcess[str]:
+        if "ls-remote" in args and remote in args:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return real_run(
+            args,
+            cwd=cwd,
+            env=env,
+            capture_output=capture_output,
+            text=text,
+            timeout=timeout,
+            check=check,
+        )
+
+    with patch("verify_submodules.subprocess.run", side_effect=run):
+        assert (
+            main(
+                [
+                    "--repo-root",
+                    str(repo),
+                    "--target-branch",
+                    "main",
+                    "--config",
+                    str(config),
+                    "--json",
+                    "--step-summary",
+                    str(summary),
+                ]
+            )
+            == 1
+        )
+
+    output = capsys.readouterr()
+    result = json.loads(output.out)[-1]
+    assert result["status"] == "ERROR"
+    assert "timed out after 60 seconds" in result["detail"]
+    for text in (output.out, output.err, caplog.text, summary.read_text()):
+        assert "secret" not in text
+        assert remote not in text
+
+
 def test_cli_help() -> None:
     completed = subprocess.run(
         [

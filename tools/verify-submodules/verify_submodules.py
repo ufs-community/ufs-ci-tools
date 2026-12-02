@@ -117,7 +117,11 @@ def git(repo: Path, *args: str, missing_ok: bool = False) -> str:
             timeout=60,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired as exc:
+        raise VerificationError(
+            f"Git operation failed: timed out after {exc.timeout} seconds"
+        ) from exc
+    except OSError as exc:
         raise VerificationError(f"Git operation failed: {exc}") from exc
     if completed.returncode and not (missing_ok and completed.returncode == 1):
         raise VerificationError(
