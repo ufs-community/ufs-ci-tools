@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 from fixture import add_module, commit, create_fixture, git, init
 
 from verify_submodules import (
@@ -149,7 +151,9 @@ def test_valueless_gitmodules_entry_is_reported(repo: Path) -> None:
     gitmodules = repo / ".gitmodules"
     content = gitmodules.read_text(encoding="utf-8")
     assert "branch = main" in content
-    gitmodules.write_text(content.replace("branch = main", "branch", 1), encoding="utf-8")
+    gitmodules.write_text(
+        content.replace("branch = main", "branch", 1), encoding="utf-8"
+    )
     commit(repo)
     with pytest.raises(VerificationError, match="Malformed .gitmodules entry"):
         verify(repo, "main", {})
@@ -259,6 +263,53 @@ def test_cli_exit_codes_json_and_summary(
     assert json.loads(capsys.readouterr().out)[-1]["status"] == "ERROR"
     assert main([*args, "--config", str(tmp_path / "missing.yaml")]) == 2
     assert main([*args, "--repo-root", str(tmp_path / "missing-repo")]) == 2
+
+
+def test_action_script_summary_and_exit_codes(repo: Path, tmp_path: Path) -> None:
+    project = Path(__file__).resolve().parents[1]
+    action_path = project.parents[1] / "actions/verify-submodules/action.yml"
+    action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
+    script = next(step["run"] for step in action["runs"]["steps"] if "run" in step)
+    config = repo / "expected.yaml"
+    summary = tmp_path / "summary.md"
+    env = {
+        **os.environ,
+        "TOOL_PROJECT": str(project),
+        "VERIFY_REPO": str(repo),
+        "VERIFY_CONFIG": config.name,
+        "VERIFY_BRANCH": "main",
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "UV_PROJECT_ENVIRONMENT": str(tmp_path / "runtime-env"),
+    }
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", "-e", "-o", "pipefail", "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    config.write_text(
+        "submodules:\n  vendor/outer:\n    commit: '" + "f" * 40 + "'\n",
+        encoding="utf-8",
+    )
+    mismatch = run()
+    assert mismatch.returncode == 1, mismatch.stderr
+    assert any(
+        "| vendor/outer |" in line and "| OUT_OF_SYNC |" in line
+        for line in summary.read_text(encoding="utf-8").splitlines()
+    )
+
+    config.write_text("invalid: {}\n", encoding="utf-8")
+    invalid = run()
+    assert invalid.returncode == 2, invalid.stderr
+
+    config.write_text("submodules: {}\n", encoding="utf-8")
+    env["GITHUB_STEP_SUMMARY"] = ""
+    success = run()
+    assert success.returncode == 0, success.stderr
 
 
 def test_empty_repository_and_summary_escaping(tmp_path: Path) -> None:

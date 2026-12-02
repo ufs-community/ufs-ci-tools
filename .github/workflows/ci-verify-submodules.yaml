@@ -58,7 +58,4 @@ jobs:
       - name: Assert mismatch was rejected
         env:
           OUTCOME: ${{ steps.mismatch.outcome }}
-        run: |
-          test "$OUTCOME" = failure
-          grep -Fq '| vendor/outer |' "$GITHUB_STEP_SUMMARY"
-          grep -Fq '| OUT_OF_SYNC |' "$GITHUB_STEP_SUMMARY"
+        run: test "$OUTCOME" = failure
