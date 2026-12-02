@@ -13,8 +13,11 @@ Provides reusable GitHub Actions workflows, utility scripts, and automation temp
 Each Python tool lives in `tools/<tool-name>/` with its own `pyproject.toml`,
 committed `uv.lock`, tests, and isolated uv environment. There is no root-level
 Python project, shared virtual environment, or repository-wide lockfile.
-Run tools with `uv run --project tools/<tool-name> --locked ...`; Actions and CI
-must use the same tool-local project. Runtime Action invocations use `--no-dev`.
+Run development tools and CI checks with
+`uv run --project tools/<tool-name> --locked ...`. Runtime Actions should use
+isolated, tool-specific runtime dependencies; the submodule verifier Action
+uses pinned requirements and runs Python directly so consumers can avoid
+allowlisting a third-party setup Action.
 
 Reusable Actions live in `actions/<tool-name>/`. Each tool has a dedicated guide
 in `docs/<tool-name>.md`, linked from this README. Keep usage details and

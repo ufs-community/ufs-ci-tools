@@ -269,27 +269,41 @@ def test_action_script_summary_and_exit_codes(repo: Path, tmp_path: Path) -> Non
     project = Path(__file__).resolve().parents[1]
     action_path = project.parents[1] / "actions/verify-submodules/action.yml"
     action = yaml.safe_load(action_path.read_text(encoding="utf-8"))
-    script = next(step["run"] for step in action["runs"]["steps"] if "run" in step)
+    action_steps = action["runs"]["steps"]
+    assert all("uses" not in step for step in action_steps)
+    setup_script = action_steps[0]["run"]
+    verify_script = action_steps[1]["run"]
     config = repo / "expected.yaml"
     summary = tmp_path / "summary.md"
+    venv = tmp_path / "action-venv"
     env = {
         **os.environ,
         "TOOL_PROJECT": str(project),
+        "VERIFY_VENV": str(venv),
+        "VERIFY_PYTHON": str(venv / "bin/python"),
         "VERIFY_REPO": str(repo),
         "VERIFY_CONFIG": config.name,
         "VERIFY_BRANCH": "main",
         "GITHUB_STEP_SUMMARY": str(summary),
-        "UV_PROJECT_ENVIRONMENT": str(tmp_path / "runtime-env"),
     }
 
     def run() -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            ["bash", "-e", "-o", "pipefail", "-c", script],
+            ["bash", "-e", "-o", "pipefail", "-c", verify_script],
             env=env,
             capture_output=True,
             text=True,
             check=False,
         )
+
+    setup = subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", setup_script],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert setup.returncode == 0, setup.stderr
 
     config.write_text(
         "submodules:\n  vendor/outer:\n    commit: '" + "f" * 40 + "'\n",

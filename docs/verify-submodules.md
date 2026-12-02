@@ -11,8 +11,9 @@ CECE and UFS-WM migrations are separate from implementing this tool.
 
 ## Requirements
 
-- Git and [uv](https://docs.astral.sh/uv/).
-- Python 3.12 or newer; uv can provision Python when needed.
+- Git; [uv](https://docs.astral.sh/uv/) for local development and CI tooling.
+- Python 3.12 or newer for the GitHub Action; it uses the runner's Python and
+  does not provision Python.
 - A consumer checkout initialized with `git submodule update --init --recursive`.
 - Network access and Git credentials for the expected remotes when checking
   branch heads or tags. Private submodule authentication belongs to the caller.
@@ -134,10 +135,12 @@ jobs:
           config: submodules.yaml
 ```
 
-The composite Action uses its own source directory to find the isolated uv
-project; it does not expect tool files in the consumer repository. It installs
-the locked runtime dependencies, runs with Python 3.12, propagates failures,
-and appends the verification report to the job summary.
+The composite Action uses its own source directory to find the verifier; it
+does not expect tool files in the consumer repository. It creates an isolated
+Python virtual environment and installs the pinned runtime dependencies with
+pip, then runs the verifier directly without invoking third-party Actions or
+uv. The runner must provide Python 3.12 or newer and pip. Failures propagate,
+and the report is appended to the job summary when GitHub provides one.
 
 | Input | Default |
 | --- | --- |
@@ -145,8 +148,9 @@ and appends the verification report to the job summary.
 | `config` | Omitted; relative paths resolve against `repo-root`. |
 | `target-branch` | Required; supply the intended upstream branch. |
 
-The Action is supported on Linux runners with Bash and Git. It does not check out
-the consumer, configure credentials, or request write permissions.
+The Action is supported on Linux runners with Bash, Python 3.12 or newer, and
+pip. It does not check out the consumer, configure credentials, or request
+write permissions.
 
 ## Development
 

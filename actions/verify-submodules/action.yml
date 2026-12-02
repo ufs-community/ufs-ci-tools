@@ -1,5 +1,5 @@
 name: Verify submodule commits
-description: Verify recursive committed submodule pointers using an isolated uv project.
+description: Verify recursive committed submodule pointers using Python and pip.
 inputs:
   repo-root:
     description: Path to the consumer repository checkout.
@@ -15,15 +15,25 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Set up uv
-      uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9  # v7
-      with:
-        version: '0.13.7'
-        enable-cache: 'false'
+    - name: Set up isolated Python environment
+      shell: bash
+      env:
+        TOOL_PROJECT: ${{ github.action_path }}/../../tools/verify-submodules
+        VERIFY_VENV: ${{ runner.temp }}/verify-submodules-venv
+      run: |
+        if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
+          echo "Python 3.12 or newer is required." >&2
+          exit 1
+        fi
+        python3 -m venv "$VERIFY_VENV"
+        "$VERIFY_VENV/bin/python" -m pip install \
+          --disable-pip-version-check \
+          --requirement "$TOOL_PROJECT/requirements.txt"
     - name: Verify committed pointers
       shell: bash
       env:
         TOOL_PROJECT: ${{ github.action_path }}/../../tools/verify-submodules
+        VERIFY_PYTHON: ${{ runner.temp }}/verify-submodules-venv/bin/python
         VERIFY_REPO: ${{ inputs.repo-root }}
         VERIFY_CONFIG: ${{ inputs.config }}
         VERIFY_BRANCH: ${{ inputs.target-branch }}
@@ -39,5 +49,4 @@ runs:
         if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
           args+=(--step-summary "$GITHUB_STEP_SUMMARY")
         fi
-        uv run --project "$TOOL_PROJECT" --locked --no-dev --python 3.12 \
-          python "$TOOL_PROJECT/verify_submodules.py" "${args[@]}"
+        "$VERIFY_PYTHON" "$TOOL_PROJECT/verify_submodules.py" "${args[@]}"
