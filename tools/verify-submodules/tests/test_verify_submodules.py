@@ -374,8 +374,7 @@ def test_cli_exit_codes_json_and_summary(
     )
     assert "secret" not in report
     assert (
-        "| Submodule Path | Current SHA | Expected SHA | Status | Details |"
-        in report
+        "| Submodule Path | Current SHA | Expected SHA | Status | Details |" in report
     )
     assert "✅ All 3 submodule(s) are in sync with their targets." in report
     git(repo / LEAF, "remote", "set-url", "origin", str(tmp_path / "missing"))
