@@ -103,7 +103,9 @@ directory. Add `--json` for a JSON array on stdout; diagnostics go to stderr.
 Add `--step-summary /path/to/summary.md` to append a Markdown report.
 
 Each result includes `path`, `current_sha`, `expected_sha`, `target`, `status`,
-and `detail`. Status is `OK`, `OUT_OF_SYNC`, `ERROR`, or `EXCLUDED`.
+and `detail`. Status is `OK`, `OUT_OF_SYNC`, `ERROR`, or `EXCLUDED`. The
+GitHub Actions step summary presents checked submodules in a status table with
+short SHAs, a success or warning callout, and excluded paths listed separately.
 
 | Exit code | Meaning |
 | --- | --- |

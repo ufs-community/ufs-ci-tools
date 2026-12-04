@@ -257,9 +257,16 @@ def test_cli_exit_codes_json_and_summary(
     ]
     assert main(args) == 0
     assert len(json.loads(capsys.readouterr().out)) == 3
-    assert LEAF in summary.read_text()
+    report = summary.read_text()
+    assert "## Submodule Verification Report" in report
+    assert "**Target Parent Branch:** `main`" in report
+    assert "| Submodule Path | Target | Current SHA | Expected SHA | Status | Details |" in report
+    assert "✅ All 3 submodule(s) are in sync with their targets." in report
     git(repo / LEAF, "remote", "set-url", "origin", str(tmp_path / "missing"))
     assert main(args) == 1
+    report = summary.read_text()
+    assert "❌ **ERROR**" in report
+    assert "> [!WARNING]" in report
     assert json.loads(capsys.readouterr().out)[-1]["status"] == "ERROR"
     assert main([*args, "--config", str(tmp_path / "missing.yaml")]) == 2
     assert main([*args, "--repo-root", str(tmp_path / "missing-repo")]) == 2
@@ -312,7 +319,7 @@ def test_action_script_summary_and_exit_codes(repo: Path, tmp_path: Path) -> Non
     mismatch = run()
     assert mismatch.returncode == 1, mismatch.stderr
     assert any(
-        "| vendor/outer |" in line and "| OUT_OF_SYNC |" in line
+        "| vendor/outer |" in line and "❌ **OUT_OF_SYNC**" in line
         for line in summary.read_text(encoding="utf-8").splitlines()
     )
 
@@ -326,18 +333,31 @@ def test_action_script_summary_and_exit_codes(repo: Path, tmp_path: Path) -> Non
     assert success.returncode == 0, success.stderr
 
 
+def test_summary_separates_excluded_submodules(repo: Path, tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    results = verify(repo, "main", {"vendor/outer": Rule(exclude=True)})
+    write_summary(results, summary, "main")
+    report = summary.read_text(encoding="utf-8")
+    assert "No submodules found." not in report
+    assert "**Excluded from verification (1):** `vendor/outer`" in report
+    assert "Target Parent Branch" in report
+
+
 def test_empty_repository_and_summary_escaping(tmp_path: Path) -> None:
     root = init(tmp_path / "empty")
     assert verify(root, "main", {}) == []
     summary = tmp_path / "summary.md"
     summary.write_text("Existing summary\n")
     write_summary(
-        [Result(path="a|b", current_sha="", detail="<script>\nfailure")], summary
+        [Result(path="a|b", current_sha="", detail="<script>\nfailure")],
+        summary,
+        "main",
     )
     text = summary.read_text()
     assert text.startswith("Existing summary\n")
     assert "a&#124;b" in text
     assert "&lt;script&gt; failure" in text
+    assert "❌ **ERROR**" in text
 
 
 def test_git_timeout_becomes_visible_error(repo: Path) -> None:

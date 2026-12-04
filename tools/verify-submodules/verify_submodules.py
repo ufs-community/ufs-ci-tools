@@ -321,7 +321,7 @@ def verify(repo: Path, target_branch: str, rules: dict[str, Rule]) -> list[Resul
     return results
 
 
-def write_summary(results: list[Result], path: Path) -> None:
+def write_summary(results: list[Result], path: Path, target_branch: str) -> None:
     def escape(value: str) -> str:
         return (
             value.replace("&", "&amp;")
@@ -332,25 +332,64 @@ def write_summary(results: list[Result], path: Path) -> None:
             .replace("\r", " ")
         )
 
+    checked = [result for result in results if result.status != "EXCLUDED"]
+    excluded = [result for result in results if result.status == "EXCLUDED"]
+    failures = [result for result in checked if result.status != "OK"]
     rows = [
-        "## Submodule verification",
+        "## Submodule Verification Report",
         "",
-        "| Path | Current SHA | Expected SHA | Target | Status | Details |",
-        "| --- | --- | --- | --- | --- | --- |",
+        f"**Target Parent Branch:** `{escape(target_branch)}`",
+        "",
     ]
-    for result in results:
-        values = (
-            result.path,
-            result.current_sha,
-            result.expected_sha or "-",
-            result.target,
-            result.status,
-            result.detail,
+    if checked:
+        rows.extend(
+            [
+                "| Submodule Path | Target | Current SHA | Expected SHA | Status | Details |",
+                "|---|---|---|---|---|---|",
+            ]
         )
-        rows.append("| " + " | ".join(escape(value) for value in values) + " |")
-    if not results:
-        rows.append("\nNo submodules found.")
+        for result in checked:
+            status = (
+                "✅ OK"
+                if result.status == "OK"
+                else f"❌ **{result.status}**"
+            )
+            values = (
+                result.path,
+                result.target or "-",
+                result.current_sha[:8] if result.current_sha else "none",
+                result.expected_sha[:8] if result.expected_sha else "unknown",
+                result.detail or "-",
+            )
+            escaped = [escape(value) for value in values]
+            rows.append(
+                "| "
+                + " | ".join(escaped[:4])
+                + f" | {status} | {escaped[4]} |"
+            )
+        rows.append("")
+    elif not excluded:
+        rows.extend(["No submodules found.", ""])
+    if excluded:
+        paths = ", ".join(f"`{escape(result.path)}`" for result in excluded)
+        rows.extend(
+            [f"**Excluded from verification ({len(excluded)}):** {paths}", ""]
+        )
+    if failures:
+        rows.extend(
+            [
+                "> [!WARNING]",
+                f"> {len(failures)} submodule pointer(s) are out of sync or in error.",
+                "",
+            ]
+        )
+    elif checked:
+        rows.extend(
+            [f"✅ All {len(checked)} submodule(s) are in sync with their targets.", ""]
+        )
     with path.open("a", encoding="utf-8") as stream:
+        if path.stat().st_size:
+            stream.write("\n")
         stream.write("\n".join(rows) + "\n")
 
 
@@ -379,7 +418,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         if args.step_summary:
-            write_summary(results, args.step_summary)
+            write_summary(results, args.step_summary, args.target_branch)
     except (VerificationError, OSError) as exc:
         logger.error("%s", exc)
         return 2
