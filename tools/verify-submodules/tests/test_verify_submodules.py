@@ -179,10 +179,7 @@ def test_summary_links_use_effective_remotes_without_credentials(
         f"[`{current_sha[:8]}`]"
         f"(https://github.com/ufs-community/library/commit/{current_sha})" in report
     )
-    assert (
-        f"[commit {current_sha}]"
-        f"(https://github.com/ufs-community/library/commit/{current_sha})" in report
-    )
+    assert f"commit {current_sha}" not in report
     assert "secret" not in report
 
     refs_summary = tmp_path / "refs-summary.md"
@@ -209,14 +206,14 @@ def test_summary_links_use_effective_remotes_without_credentials(
         "develop",
     )
     refs_report = refs_summary.read_text(encoding="utf-8")
-    assert (
-        "[branch develop]"
-        "(https://github.com/ufs-community/branch-library/tree/develop)" in refs_report
-    )
-    assert (
-        "[tag v1.2.3]"
-        "(https://github.com/ufs-community/tag-library/tree/v1.2.3)" in refs_report
-    )
+    for kind in ("branch", "tag"):
+        url = f"https://github.com/ufs-community/{kind}-library"
+        sha_link = f"[`{current_sha[:8]}`]({url}/commit/{current_sha})"
+        assert f"| [vendor/{kind}]({url}) | {sha_link} | {sha_link} | ✅ OK |" in (
+            refs_report
+        )
+    assert "branch develop" not in refs_report
+    assert "tag v1.2.3" not in refs_report
 
 
 def test_verified_parent_descendants_are_checked_after_remote_error(repo: Path) -> None:
@@ -366,7 +363,9 @@ def test_cli_exit_codes_json_and_summary(
         "https://user:secret@github.com/ufs-community/ufs-weather-model.git",
     )
     assert main(args) == 0
-    assert len(json.loads(capsys.readouterr().out)) == 3
+    json_results = json.loads(capsys.readouterr().out)
+    assert len(json_results) == 3
+    assert json_results[0]["target"] == "branch main"
     report = summary.read_text()
     assert "## Submodule Verification Report" in report
     assert (
@@ -375,7 +374,7 @@ def test_cli_exit_codes_json_and_summary(
     )
     assert "secret" not in report
     assert (
-        "| Submodule Path | Target | Current SHA | Expected SHA | Status | Details |"
+        "| Submodule Path | Current SHA | Expected SHA | Status | Details |"
         in report
     )
     assert "✅ All 3 submodule(s) are in sync with their targets." in report

@@ -409,17 +409,13 @@ def write_summary(
     if checked:
         rows.extend(
             [
-                (
-                    "| Submodule Path | Target | Current SHA | Expected SHA "
-                    "| Status | Details |"
-                ),
-                "|---|---|---|---|---|---|",
+                "| Submodule Path | Current SHA | Expected SHA | Status | Details |",
+                "|---|---|---|---|---|",
             ]
         )
         for result in checked:
             status = "✅ OK" if result.status == "OK" else f"❌ **{result.status}**"
             path_display = escape(result.path)
-            target_display = escape(result.target or "-")
             current_display = (
                 escape(result.current_sha[:8]) if result.current_sha else "none"
             )
@@ -438,24 +434,14 @@ def write_summary(
                         f"[`{expected_display}`]({result.web_url}/commit/"
                         f"{result.expected_sha})"
                     )
-                if result.target.startswith(("branch ", "tag ")):
-                    ref = result.target.split(" ", 1)[1]
-                    target_display = f"[{link_label(escape(result.target))}]("
-                    target_display += f"{result.web_url}/tree/{quote(ref, safe='/')})"
-                elif result.target.startswith("commit "):
-                    ref = result.target.split(" ", 1)[1]
-                    target_display = (
-                        f"[{link_label(escape(result.target))}]"
-                        f"({result.web_url}/commit/{ref})"
-                    )
             values = (
                 path_display,
-                target_display,
                 current_display,
                 expected_display,
+                status,
                 escape(result.detail or "-"),
             )
-            rows.append("| " + " | ".join(values[:4]) + f" | {status} | {values[4]} |")
+            rows.append("| " + " | ".join(values) + " |")
         rows.append("")
     elif not excluded:
         rows.extend(["No submodules found.", ""])
