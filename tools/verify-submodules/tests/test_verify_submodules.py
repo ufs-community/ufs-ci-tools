@@ -260,7 +260,10 @@ def test_cli_exit_codes_json_and_summary(
     report = summary.read_text()
     assert "## Submodule Verification Report" in report
     assert "**Target Parent Branch:** `main`" in report
-    assert "| Submodule Path | Target | Current SHA | Expected SHA | Status | Details |" in report
+    assert (
+        "| Submodule Path | Target | Current SHA | Expected SHA | Status | Details |"
+        in report
+    )
     assert "✅ All 3 submodule(s) are in sync with their targets." in report
     git(repo / LEAF, "remote", "set-url", "origin", str(tmp_path / "missing"))
     assert main(args) == 1

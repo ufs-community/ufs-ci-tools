@@ -344,16 +344,15 @@ def write_summary(results: list[Result], path: Path, target_branch: str) -> None
     if checked:
         rows.extend(
             [
-                "| Submodule Path | Target | Current SHA | Expected SHA | Status | Details |",
+                (
+                    "| Submodule Path | Target | Current SHA | Expected SHA "
+                    "| Status | Details |"
+                ),
                 "|---|---|---|---|---|---|",
             ]
         )
         for result in checked:
-            status = (
-                "✅ OK"
-                if result.status == "OK"
-                else f"❌ **{result.status}**"
-            )
+            status = "✅ OK" if result.status == "OK" else f"❌ **{result.status}**"
             values = (
                 result.path,
                 result.target or "-",
@@ -363,18 +362,14 @@ def write_summary(results: list[Result], path: Path, target_branch: str) -> None
             )
             escaped = [escape(value) for value in values]
             rows.append(
-                "| "
-                + " | ".join(escaped[:4])
-                + f" | {status} | {escaped[4]} |"
+                "| " + " | ".join(escaped[:4]) + f" | {status} | {escaped[4]} |"
             )
         rows.append("")
     elif not excluded:
         rows.extend(["No submodules found.", ""])
     if excluded:
         paths = ", ".join(f"`{escape(result.path)}`" for result in excluded)
-        rows.extend(
-            [f"**Excluded from verification ({len(excluded)}):** {paths}", ""]
-        )
+        rows.extend([f"**Excluded from verification ({len(excluded)}):** {paths}", ""])
     if failures:
         rows.extend(
             [
