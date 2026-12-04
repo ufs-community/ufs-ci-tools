@@ -106,6 +106,11 @@ Each result includes `path`, `current_sha`, `expected_sha`, `target`, `status`,
 and `detail`. Status is `OK`, `OUT_OF_SYNC`, `ERROR`, or `EXCLUDED`. The
 GitHub Actions step summary presents checked submodules in a status table with
 short SHAs, a success or warning callout, and excluded paths listed separately.
+When a remote can be converted to a web URL, repository paths, target branches
+or tags, and current/expected commits link to that repository. The parent target
+branch links to the consumer repository when its origin is a supported web
+remote. Credentials are removed from generated links; local filesystem remotes
+remain plain text.
 
 | Exit code | Meaning |
 | --- | --- |

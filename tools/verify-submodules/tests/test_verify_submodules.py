@@ -19,6 +19,7 @@ from verify_submodules import (
     main,
     resolve_expected,
     verify,
+    web_url_from_remote,
     write_summary,
 )
 
@@ -111,9 +112,111 @@ def test_checkout_head_does_not_replace_committed_gitlink(repo: Path) -> None:
 
 def test_canonical_remote_override_and_inaccessible_remote(repo: Path) -> None:
     git(repo / LEAF, "remote", "set-url", "origin", str(repo.parent / "absent"))
-    assert verify(repo, "main", {})[-1].status == "ERROR"
+    result = verify(repo, "main", {})[-1]
+    assert result.status == "ERROR"
+    assert result.target == "branch main"
     results = verify(repo, "main", {LEAF: Rule(remote=str(repo.parent / "leaf"))})
     assert results[-1].status == "OK"
+
+
+@pytest.mark.parametrize(
+    ("remote", "expected"),
+    [
+        (
+            "https://user:secret@github.com/ufs-community/HELM.git",
+            "https://github.com/ufs-community/HELM",
+        ),
+        (
+            "ssh://git@github.com/ufs-community/HELM.git",
+            "https://github.com/ufs-community/HELM",
+        ),
+        (
+            "git@github.com:ufs-community/HELM.git",
+            "https://github.com/ufs-community/HELM",
+        ),
+        (
+            "https://github.com/ufs-community/library%20with%20spaces.git",
+            "https://github.com/ufs-community/library%20with%20spaces",
+        ),
+        ("/tmp/local-repository", None),
+        ("file:///tmp/local-repository", None),
+        ("https://github.com", None),
+        ("https://bad host/org/repo.git", None),
+    ],
+)
+def test_web_url_from_remote(remote: str, expected: str | None) -> None:
+    assert web_url_from_remote(remote) == expected
+
+
+def test_summary_links_use_effective_remotes_without_credentials(
+    repo: Path, tmp_path: Path
+) -> None:
+    child = repo / LEAF
+    current_sha = git(child, "rev-parse", "HEAD")
+    canonical_remote = "https://user:secret@github.com/ufs-community/library.git"
+    result = verify(
+        repo,
+        "develop",
+        {LEAF: Rule(commit=current_sha, remote=canonical_remote)},
+    )[-1]
+    assert result.web_url == "https://github.com/ufs-community/library"
+
+    summary = tmp_path / "summary.md"
+    write_summary(
+        [result],
+        summary,
+        "develop",
+        "https://github.com/ufs-community/ufs-weather-model",
+    )
+    report = summary.read_text(encoding="utf-8")
+    assert (
+        "**Target Parent Branch:** "
+        "[develop](https://github.com/ufs-community/ufs-weather-model/tree/develop)"
+        in report
+    )
+    assert f"[{LEAF}](https://github.com/ufs-community/library)" in report
+    assert (
+        f"[`{current_sha[:8]}`]"
+        f"(https://github.com/ufs-community/library/commit/{current_sha})" in report
+    )
+    assert (
+        f"[commit {current_sha}]"
+        f"(https://github.com/ufs-community/library/commit/{current_sha})" in report
+    )
+    assert "secret" not in report
+
+    refs_summary = tmp_path / "refs-summary.md"
+    write_summary(
+        [
+            Result(
+                path="vendor/branch",
+                current_sha=current_sha,
+                expected_sha=current_sha,
+                target="branch develop",
+                web_url="https://github.com/ufs-community/branch-library",
+                status="OK",
+            ),
+            Result(
+                path="vendor/tag",
+                current_sha=current_sha,
+                expected_sha=current_sha,
+                target="tag v1.2.3",
+                web_url="https://github.com/ufs-community/tag-library",
+                status="OK",
+            ),
+        ],
+        refs_summary,
+        "develop",
+    )
+    refs_report = refs_summary.read_text(encoding="utf-8")
+    assert (
+        "[branch develop]"
+        "(https://github.com/ufs-community/branch-library/tree/develop)" in refs_report
+    )
+    assert (
+        "[tag v1.2.3]"
+        "(https://github.com/ufs-community/tag-library/tree/v1.2.3)" in refs_report
+    )
 
 
 def test_verified_parent_descendants_are_checked_after_remote_error(repo: Path) -> None:
@@ -255,11 +358,22 @@ def test_cli_exit_codes_json_and_summary(
         "--step-summary",
         str(summary),
     ]
+    git(
+        repo,
+        "remote",
+        "add",
+        "origin",
+        "https://user:secret@github.com/ufs-community/ufs-weather-model.git",
+    )
     assert main(args) == 0
     assert len(json.loads(capsys.readouterr().out)) == 3
     report = summary.read_text()
     assert "## Submodule Verification Report" in report
-    assert "**Target Parent Branch:** `main`" in report
+    assert (
+        "**Target Parent Branch:** "
+        "[main](https://github.com/ufs-community/ufs-weather-model/tree/main)" in report
+    )
+    assert "secret" not in report
     assert (
         "| Submodule Path | Target | Current SHA | Expected SHA | Status | Details |"
         in report

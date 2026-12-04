@@ -11,6 +11,7 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Literal
+from urllib.parse import quote, unquote, urlsplit
 
 import yaml
 from pydantic import (
@@ -100,6 +101,7 @@ class Result(BaseModel):
     current_sha: str
     expected_sha: str | None = None
     target: str = ""
+    web_url: str | None = None
     status: Status = "ERROR"
     detail: str = ""
 
@@ -180,6 +182,48 @@ def load_config(path: Path | None) -> dict[str, Rule]:
         return SubmoduleConfig.model_validate(data).submodules
     except ValidationError as exc:
         raise VerificationError(f"Invalid configuration: {exc}") from exc
+
+
+def web_url_from_remote(remote: str) -> str | None:
+    """Convert a supported Git remote to a credential-free HTTPS browse URL."""
+    remote = remote.strip()
+    if not remote or re.match(r"^[A-Za-z]:[\\/]", remote):
+        return None
+
+    match = (
+        re.fullmatch(r"(?:[^@/]+@)?([^:/]+):(.+)", remote)
+        if "://" not in remote
+        else None
+    )
+    if match:
+        host, path = match.groups()
+        port = None
+    else:
+        try:
+            parsed = urlsplit(remote)
+            host = parsed.hostname or ""
+            port = parsed.port if parsed.scheme in {"http", "https"} and host else None
+        except ValueError:
+            return None
+        if parsed.scheme not in {"http", "https", "ssh", "git"} or not parsed.hostname:
+            return None
+        if parsed.scheme == "http" and port not in {None, 80}:
+            return None
+        if parsed.scheme == "http" and port == 80:
+            port = None
+        if parsed.scheme == "https" and port == 443:
+            port = None
+        path = parsed.path
+        if ":" in host:
+            host = f"[{host}]"
+    if not re.fullmatch(r"\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+", host):
+        return None
+    path = unquote(path.strip("/").removesuffix(".git"))
+    if not path:
+        return None
+    netloc = f"{host}:{port}" if port else host
+    encoded_path = quote(path, safe="/")
+    return f"https://{netloc}/{encoded_path}"
 
 
 def committed_modules(repo: Path) -> list[tuple[str, str, str | None]]:
@@ -284,13 +328,22 @@ def verify(repo: Path, target_branch: str, rules: dict[str, Rule]) -> list[Resul
                 if branch == ".":
                     branch = target_branch
                 if rule.commit:
-                    remote = ""
+                    result.target = f"commit {rule.commit}"
+                elif rule.tag:
+                    result.target = f"tag {rule.tag}"
                 else:
-                    remote = (
-                        rule.remote or git(child, "remote", "get-url", "origin").strip()
-                    )
+                    result.target = f"branch {branch}"
+                if rule.remote:
+                    remote = rule.remote
+                elif rule.commit:
+                    remote = git(
+                        child, "config", "--get", "remote.origin.url", missing_ok=True
+                    ).strip()
+                else:
+                    remote = git(child, "remote", "get-url", "origin").strip()
+                result.web_url = web_url_from_remote(remote)
                 result.expected_sha, result.target = resolve_expected(
-                    child, remote, rule, branch
+                    child, remote if not rule.commit else "", rule, branch
                 )
                 result.status = "OK" if sha == result.expected_sha else "OUT_OF_SYNC"
                 result.detail = (
@@ -321,7 +374,12 @@ def verify(repo: Path, target_branch: str, rules: dict[str, Rule]) -> list[Resul
     return results
 
 
-def write_summary(results: list[Result], path: Path, target_branch: str) -> None:
+def write_summary(
+    results: list[Result],
+    path: Path,
+    target_branch: str,
+    parent_web_url: str | None = None,
+) -> None:
     def escape(value: str) -> str:
         return (
             value.replace("&", "&amp;")
@@ -332,13 +390,20 @@ def write_summary(results: list[Result], path: Path, target_branch: str) -> None
             .replace("\r", " ")
         )
 
+    def link_label(value: str) -> str:
+        return value.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+
     checked = [result for result in results if result.status != "EXCLUDED"]
     excluded = [result for result in results if result.status == "EXCLUDED"]
     failures = [result for result in checked if result.status != "OK"]
+    branch_display = f"`{escape(target_branch)}`"
+    if parent_web_url:
+        branch_url = f"{parent_web_url}/tree/{quote(target_branch, safe='/')}"
+        branch_display = f"[{link_label(escape(target_branch))}]({branch_url})"
     rows = [
         "## Submodule Verification Report",
         "",
-        f"**Target Parent Branch:** `{escape(target_branch)}`",
+        f"**Target Parent Branch:** {branch_display}",
         "",
     ]
     if checked:
@@ -353,17 +418,44 @@ def write_summary(results: list[Result], path: Path, target_branch: str) -> None
         )
         for result in checked:
             status = "✅ OK" if result.status == "OK" else f"❌ **{result.status}**"
+            path_display = escape(result.path)
+            target_display = escape(result.target or "-")
+            current_display = (
+                escape(result.current_sha[:8]) if result.current_sha else "none"
+            )
+            expected_display = (
+                escape(result.expected_sha[:8]) if result.expected_sha else "unknown"
+            )
+            if result.web_url:
+                path_display = f"[{link_label(path_display)}]({result.web_url})"
+                if result.current_sha:
+                    current_display = (
+                        f"[`{current_display}`]({result.web_url}/commit/"
+                        f"{result.current_sha})"
+                    )
+                if result.expected_sha:
+                    expected_display = (
+                        f"[`{expected_display}`]({result.web_url}/commit/"
+                        f"{result.expected_sha})"
+                    )
+                if result.target.startswith(("branch ", "tag ")):
+                    ref = result.target.split(" ", 1)[1]
+                    target_display = f"[{link_label(escape(result.target))}]("
+                    target_display += f"{result.web_url}/tree/{quote(ref, safe='/')})"
+                elif result.target.startswith("commit "):
+                    ref = result.target.split(" ", 1)[1]
+                    target_display = (
+                        f"[{link_label(escape(result.target))}]"
+                        f"({result.web_url}/commit/{ref})"
+                    )
             values = (
-                result.path,
-                result.target or "-",
-                result.current_sha[:8] if result.current_sha else "none",
-                result.expected_sha[:8] if result.expected_sha else "unknown",
-                result.detail or "-",
+                path_display,
+                target_display,
+                current_display,
+                expected_display,
+                escape(result.detail or "-"),
             )
-            escaped = [escape(value) for value in values]
-            rows.append(
-                "| " + " | ".join(escaped[:4]) + f" | {status} | {escaped[4]} |"
-            )
+            rows.append("| " + " | ".join(values[:4]) + f" | {status} | {values[4]} |")
         rows.append("")
     elif not excluded:
         rows.extend(["No submodules found.", ""])
@@ -413,7 +505,19 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
         if args.step_summary:
-            write_summary(results, args.step_summary, args.target_branch)
+            root_remote = git(
+                args.repo_root.resolve(),
+                "config",
+                "--get",
+                "remote.origin.url",
+                missing_ok=True,
+            ).strip()
+            write_summary(
+                results,
+                args.step_summary,
+                args.target_branch,
+                web_url_from_remote(root_remote),
+            )
     except (VerificationError, OSError) as exc:
         logger.error("%s", exc)
         return 2
